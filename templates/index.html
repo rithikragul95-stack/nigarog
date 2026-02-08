@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NIGAROG Health Monitor</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+
+<body>
+    <div class="container">
+        <header>
+            <h1>NIGAROG Health Monitor</h1>
+            <div id="status-indicator" class="status-normal">Status: Initializing...</div>
+        </header>
+
+        <main>
+            <div class="cards-container">
+                <div class="card">
+                    <h2>Heart Rate</h2>
+                    <div class="value" id="hr-value">--</div>
+                    <div class="unit">BPM</div>
+                </div>
+                <div class="card">
+                    <h2>SpO2</h2>
+                    <div class="value" id="spo2-value">--</div>
+                    <div class="unit">%</div>
+                </div>
+                <div class="card">
+                    <h2>Temperature</h2>
+                    <div class="value" id="temp-value">--</div>
+                    <div class="unit">°C</div>
+                </div>
+            </div>
+
+            <div class="charts-container">
+                <div class="chart-wrapper">
+                    <canvas id="mainChart"></canvas>
+                </div>
+            </div>
+
+            <div class="system-dashboard">
+                <div class="sys-header">
+                    <img src="https://upload.wikimedia.org/wikipedia/en/thumb/c/cb/Raspberry_Pi_Logo.svg/188px-Raspberry_Pi_Logo.svg.png"
+                        alt="RPi Logo" class="rpi-logo">
+                    <div class="sys-title">
+                        <h3><span id="device-info">--</span></h3>
+                        <p><span id="os-info">--</span></p>
+                    </div>
+                    <div class="led-container">
+                        <div id="virtual-led" class="led-off"></div>
+                        <span>Status LED</span>
+                    </div>
+                </div>
+                <div class="sys-stats">
+                    <div class="sys-stat-item">
+                        <span class="label">CPU Load</span>
+                        <span class="val" id="cpu-val">--%</span>
+                    </div>
+                    <div class="sys-stat-item">
+                        <span class="label">RAM Usage</span>
+                        <span class="val" id="ram-val">--%</span>
+                    </div>
+                    <div class="sys-stat-item">
+                        <span class="label">Uptime</span>
+                        <span class="val" id="uptime-val">00:00:00</span>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        const ctx = document.getElementById('mainChart').getContext('2d');
+        const mainChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: 'Heart Rate (BPM)',
+                        data: [],
+                        borderColor: '#ff6b6b',
+                        tension: 0.4,
+                        yAxisID: 'y'
+                    },
+                    {
+                        label: 'SpO2 (%)',
+                        data: [],
+                        borderColor: '#4ecdc4',
+                        tension: 0.4,
+                        yAxisID: 'y1'
+                    },
+                    {
+                        label: 'Temp (°C)',
+                        data: [],
+                        borderColor: '#ffe66d',
+                        tension: 0.4,
+                        yAxisID: 'y1'
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                interaction: {
+                    mode: 'index',
+                    intersect: false,
+                },
+                scales: {
+                    y: {
+                        type: 'linear',
+                        display: true,
+                        position: 'left',
+                        title: { display: true, text: 'Heart Rate' }
+                    },
+                    y1: {
+                        type: 'linear',
+                        display: true,
+                        position: 'right',
+                        grid: {
+                            drawOnChartArea: false,
+                        },
+                        title: { display: true, text: 'SpO2 / Temp' }
+                    }
+                }
+            }
+        });
+
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        let lastAlertTime = 0;
+
+        function playAlertSound() {
+            const now = Date.now();
+            if (now - lastAlertTime < 1000) return; // Limit beep frequency
+            lastAlertTime = now;
+
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+
+            oscillator.type = 'square';
+            oscillator.frequency.setValueAtTime(800, audioCtx.currentTime); // 800Hz beep
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+
+            oscillator.start();
+            gainNode.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime + 0.1);
+            oscillator.stop(audioCtx.currentTime + 0.1);
+        }
+
+        function updateData() {
+            fetch('/api/data')
+                .then(response => response.json())
+                .then(data => {
+                    document.getElementById('hr-value').innerText = data.heart_rate;
+                    document.getElementById('spo2-value').innerText = data.spo2;
+                    document.getElementById('temp-value').innerText = data.temperature;
+
+                    const statusElement = document.getElementById('status-indicator');
+                    statusElement.innerText = 'Status: ' + data.status;
+                    statusElement.className = 'status-' + data.status.toLowerCase();
+
+                    document.getElementById('os-info').innerText = data.os;
+                    document.getElementById('device-info').innerText = data.device;
+                    document.getElementById('cpu-val').innerText = data.cpu_load + '%';
+                    document.getElementById('ram-val').innerText = data.ram_usage + '%';
+
+                    // Simple uptime simulation
+                    const uptimeSeconds = Math.floor(performance.now() / 1000);
+                    const hours = Math.floor(uptimeSeconds / 3600).toString().padStart(2, '0');
+                    const minutes = Math.floor((uptimeSeconds % 3600) / 60).toString().padStart(2, '0');
+                    const seconds = (uptimeSeconds % 60).toString().padStart(2, '0');
+                    document.getElementById('uptime-val').innerText = `${hours}:${minutes}:${seconds}`;
+
+                    // LED Logic
+                    const led = document.getElementById('virtual-led');
+                    led.className = ''; // Reset
+
+                    if (data.status === 'Normal') {
+                        led.classList.add('led-green');
+                    } else if (data.status === 'Warning') {
+                        led.classList.add('led-yellow');
+                    } else if (data.status === 'Critical') {
+                        led.classList.add('led-red');
+                        playAlertSound();
+                    }
+
+                    const now = new Date().toLocaleTimeString();
+
+                    if (mainChart.data.labels.length > 20) {
+                        mainChart.data.labels.shift();
+                        mainChart.data.datasets[0].data.shift();
+                        mainChart.data.datasets[1].data.shift();
+                        mainChart.data.datasets[2].data.shift();
+                    }
+
+                    mainChart.data.labels.push(now);
+                    mainChart.data.datasets[0].data.push(data.heart_rate);
+                    mainChart.data.datasets[1].data.push(data.spo2);
+                    mainChart.data.datasets[2].data.push(data.temperature);
+                    mainChart.update();
+                });
+        }
+
+        setInterval(updateData, 1000);
+    </script>
+</body>
+
+</html>
